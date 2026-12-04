@@ -2,6 +2,7 @@ import unittest
 import tempfile
 import os
 from unittest.mock import patch
+from contextlib import nullcontext
 from pathlib import Path
 
 
@@ -114,17 +115,33 @@ class TestDFSTraversal(unittest.TestCase):
         file_path2 = directory_path2 / "secret.txt"
         file_path2.touch()
 
+
         ori_scandir = os.scandir
 
         def simulated_scandir(path):
-            if path.name == "Restricted":
+            res = []
+            temp = None
+            if path == directory_path2:
                 raise PermissionError("Access Denied")
-            return ori_scandir(path)
+            with ori_scandir(path) as entries:
+                for entry in entries:
+                    if entry.name != "Restricted":
+                        res.append(entry)
+                    else:
+                        temp = entry
+            if temp is not None:
+                res.append(temp)
+            return nullcontext(res)
+
+
 
         with patch("src.Traversal.DFSTraversal.os.scandir", side_effect = simulated_scandir):
-            result = self.traversal.traverse(self.root_path)
+            with self.assertLogs() as cm:
+                result = self.traversal.traverse(self.root_path)
 
-
+            self.assertEqual(cm.records[0].levelname,"WARNING")
+            self.assertIn("Access Denied",cm.records[0].getMessage())
+            self.assertIn(str(directory_path2),cm.output[0])
         self.assertEqual(result,[file_path1])
 
 if __name__ == "__main__":
