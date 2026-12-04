@@ -2,12 +2,7 @@ import os
 from pathlib import Path
 import logging
 
-# Tells the system to basically show messages from Error, Warning and Info
-# Format helps the add time stamp
-logging.basicConfig(level = logging.INFO, format = "%(asctime)s [%(levelname)s] %(message)s")
-
 class DFSTraversal:
-
     def traverse(self, root_path: Path) -> list[Path]:
         """Discover regular files using iterative DFS."""
         stack = [root_path]
