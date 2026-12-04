@@ -1,5 +1,7 @@
 import unittest
 import tempfile
+import os
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -96,6 +98,32 @@ class TestDFSTraversal(unittest.TestCase):
         link.symlink_to(file_path2)
 
         result = self.traversal.traverse(self.root_path)
+
+        self.assertEqual(result,[file_path1])
+
+    def test_permission_error(self):
+        directory_path1 = self.root_path / "Project"
+        directory_path1.mkdir()
+
+        file_path1 = directory_path1 / "notes.txt"
+        file_path1.touch()
+
+        directory_path2 = self.root_path / "Restricted"
+        directory_path2.mkdir()
+
+        file_path2 = directory_path2 / "secret.txt"
+        file_path2.touch()
+
+        ori_scandir = os.scandir
+
+        def simulated_scandir(path):
+            if path.name == "Restricted":
+                raise PermissionError("Access Denied")
+            return ori_scandir(path)
+
+        with patch("src.Traversal.DFSTraversal.os.scandir", side_effect = simulated_scandir):
+            result = self.traversal.traverse(self.root_path)
+
 
         self.assertEqual(result,[file_path1])
 
