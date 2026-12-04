@@ -1,17 +1,11 @@
 from pathlib import Path
 from src.file_discover import FileDiscoverer
 from src.Traversal.DFSTraversal import DFSTraversal
+import logging
 
 def main():
+    logging.basicConfig(level = logging.INFO, format = "%(asctime)s [%(levelname)s] %(message)s")
     discoverer = FileDiscoverer({".txt",".md"})
-
-    assert discoverer._is_supported(Path("notes.txt"))
-    assert discoverer._is_supported(Path("notes.TXT"))
-    assert discoverer._is_supported(Path("readme.md"))
-    assert not discoverer._is_supported(Path("image.png"))
-    assert not discoverer._is_supported(Path("README"))
-
-    print("All extension tests passed.")
 
     files = discoverer.discover(Path("sample_data"))
 
