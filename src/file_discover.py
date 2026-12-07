@@ -16,7 +16,7 @@ class FileDiscoverer:
         """Discover supported files using iterative DFS."""
 
         if root_path.is_symlink():
-            return []
+            return {}
 
         if not root_path.exists():
             raise FileNotFoundError(f"Not a valid file: {root_path}")
