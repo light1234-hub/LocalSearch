@@ -1,14 +1,18 @@
 import os
 from pathlib import Path
 import logging
+from collections import defaultdict
+from Utils import  FileIdentity
+
+from src.Utils.FileIdentity import FileIdentity
+
 
 class DFSTraversal:
-    def traverse(self, root_path: Path) -> list[Path]:
+    def traverse(self, root_path: Path) -> dict[tuple[int,int],list[Path]]:
         """Discover regular files using iterative DFS."""
         stack = [root_path]
-        result = []
         seen = {root_path.resolve()}
-        seen_file = set()
+        seen_file = defaultdict(list)
         while len(stack) > 0:
             curr = stack.pop()
             try:
@@ -22,13 +26,11 @@ class DFSTraversal:
                                 stack.append(directory)
                         elif entry.is_file(follow_symlinks=True):
                             file_path = Path(entry.path)
-                            resolve_file = file_path.resolve()
-                            if resolve_file not in seen_file:
-                                seen_file.add(resolve_file)
-                                result.append(resolve_file)
+                            file_identity = FileIdentity.get_file_identity(file_path)
+                            seen_file[file_identity].append(file_path)
             except OSError as error:
                 logging.warning("Skipping directory %s\n%s :",curr, error)
 
 
-        return result
+        return seen_file
 
