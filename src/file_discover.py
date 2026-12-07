@@ -12,7 +12,7 @@ class FileDiscoverer:
         return file_path.suffix.lower() in self._supported_extensions
 
 
-    def discover(self, root_path: Path) ->  dict[tuple[int, int], list[Path]]:
+    def discover(self, root_path: Path) ->  dict[tuple[int, int] | Path, list[Path]]:
         """Discover supported files using iterative DFS."""
 
         if root_path.is_symlink():
