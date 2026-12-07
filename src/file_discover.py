@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 from src.Traversal.DFSTraversal import DFSTraversal
-
+from src.Utils.FileIdentity import FileIdentity
 class FileDiscoverer:
 
     def __init__(self, supported_extensions: set[str]):
@@ -12,7 +12,7 @@ class FileDiscoverer:
         return file_path.suffix.lower() in self._supported_extensions
 
 
-    def discover(self, root_path: Path) -> list[Path]:
+    def discover(self, root_path: Path) ->  dict[tuple[int, int], list[Path]]:
         """Discover supported files using iterative DFS."""
 
         if root_path.is_symlink():
@@ -22,18 +22,22 @@ class FileDiscoverer:
             raise FileNotFoundError(f"Not a valid file: {root_path}")
 
         if root_path.is_file() and self._is_supported(root_path):
-            return [root_path]
+            file_identity = FileIdentity.get_file_identity(root_path)
+            return {file_identity:[root_path]}
 
         if root_path.is_dir():
             dfs = DFSTraversal()
             files = dfs.traverse(root_path)
-            result = []
-            for file in files:
-                if self._is_supported(file):
-                    result.append(file)
+            result = {}
+
+            for file_identity,path in files.items():
+                for paths in path:
+                    if self._is_supported(paths):
+                        result[file_identity] = path
+                        break
             return result
 
-        return []
+        return {}
 
 
 
