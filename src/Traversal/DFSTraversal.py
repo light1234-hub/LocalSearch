@@ -10,29 +10,53 @@ class DFSTraversal:
     def traverse(self, root_path: Path) -> dict[tuple[int,int] | Path ,list[Path]]:
         """Discover regular files using iterative DFS."""
         resolve_root = root_path.resolve()
-        stack = [resolve_root]
-        seen = {resolve_root}
         seen_file = defaultdict(list)
-        while len(stack) > 0:
-            curr = stack.pop()
-            try:
-                with os.scandir(curr) as entries:
-                    for entry in entries:
-                        try:
-                            if entry.is_dir(follow_symlinks=True):
-                                directory = Path(entry.path)
-                                resolve_path = directory.resolve()
-                                if resolve_path not in seen:
-                                    seen.add(resolve_path)
-                                    stack.append(resolve_path)
-                            elif entry.is_file(follow_symlinks=True):
-                                file_path = Path(entry.path)
-                                file_identity = FileIdentity.get_file_identity(file_path)
-                                seen_file[file_identity].append(file_path)
-                        except (OSError,RuntimeError) as error:
-                            logging.warning("Skipping entry %s\n%s :",entry, error)
-            except OSError as error:
-                logging.warning("Skipping directory %s\n%s :",curr, error)
+        try:
+            entries = os.scandir(resolve_root)
+        except OSError as error:
+            logging.warning("Error %s\n%s :",resolve_root, error)
+            return seen_file
+
+        stack = [(resolve_root,entries)]
+        seen = {resolve_root}
+
+        try:
+            while len(stack) > 0:
+                curr = stack[-1][0]
+                curr_diritr = stack[-1][1]
+                try:
+                    entry = next(curr_diritr)
+                except StopIteration:
+                    curr_diritr.close()
+                    stack.pop()
+                    continue
+
+                except OSError as error:
+                    logging.warning("Skipping directory %s\n%s :",curr, error)
+                    curr_diritr.close()
+                    stack.pop()
+                    continue
+
+                try:
+                    if entry.is_dir(follow_symlinks=True):
+                        directory = Path(entry.path)
+                        resolve_path = directory.resolve()
+                        if resolve_path not in seen:
+                            child_itr = os.scandir(resolve_path)
+                            seen.add(resolve_path)
+                            stack.append((resolve_path,child_itr))
+                    elif entry.is_file(follow_symlinks=True):
+                        file_path = Path(entry.path)
+                        file_identity = FileIdentity.get_file_identity(file_path)
+                        seen_file[file_identity].append(file_path)
+                except (OSError,RuntimeError) as error:
+                    logging.warning("Skipping entry %s\n%s :",entry, error)
+        finally:
+            for dir in stack:
+                dir[1].close()
+
+
+
 
 
         return seen_file
