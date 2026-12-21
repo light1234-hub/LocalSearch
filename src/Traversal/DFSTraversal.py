@@ -7,8 +7,12 @@ from src.Utils.FileIdentity import FileIdentity
 
 
 class DFSTraversal:
+    def __init__(self):
+        self.peak_size_stack = 0
+
     def traverse(self, root_path: Path) -> dict[tuple[int,int] | Path ,list[Path]]:
         """Discover regular files using iterative DFS."""
+        self.peak_size_stack = 0
         resolve_root = root_path.resolve()
         seen_file = defaultdict(list)
         try:
@@ -19,6 +23,7 @@ class DFSTraversal:
 
         stack = [(resolve_root,entries)]
         seen = {resolve_root}
+        self.peak_size_stack = 1
 
         try:
             while len(stack) > 0:
@@ -45,6 +50,8 @@ class DFSTraversal:
                             child_itr = os.scandir(resolve_path)
                             seen.add(resolve_path)
                             stack.append((resolve_path,child_itr))
+                            if len(stack) > self.peak_size_stack:
+                                self.peak_size_stack = len(stack)
                     elif entry.is_file(follow_symlinks=True):
                         file_path = Path(entry.path)
                         file_identity = FileIdentity.get_file_identity(file_path)
@@ -54,10 +61,6 @@ class DFSTraversal:
         finally:
             for dir in stack:
                 dir[1].close()
-
-
-
-
 
         return seen_file
 
