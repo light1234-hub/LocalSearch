@@ -2,8 +2,7 @@ import unittest
 import tempfile
 import os
 import subprocess
-from unittest.mock import patch
-from contextlib import nullcontext
+from unittest.mock import patch, Mock
 from types import SimpleNamespace
 from importlib import import_module
 from src.Utils.FileIdentity import FileIdentity
@@ -11,6 +10,26 @@ from pathlib import Path
 
 from src.Traversal.DFSTraversal import DFSTraversal
 
+class MockScandir:
+    def __init__(self, entries):
+        self._iterator = iter(entries)
+        self.closed = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self.closed:
+            raise StopIteration
+
+        try:
+            return next(self._iterator)
+        except StopIteration:
+            self.close()
+            raise
+
+    def close(self):
+        self.closed = True
 
 class TestDFSTraversal(unittest.TestCase):
 
@@ -96,7 +115,7 @@ class TestDFSTraversal(unittest.TestCase):
                     with ori_scandir(path) as entries:
                         res = sorted(entries, key=lambda entry: entry.name,
                                      reverse=reverse)
-                    return nullcontext(res)
+                    return MockScandir(res)
 
                 with patch("src.Traversal.DFSTraversal.os.scandir",
                            side_effect=simulated_scandir):
@@ -199,8 +218,9 @@ class TestDFSTraversal(unittest.TestCase):
                     else:
                         temp = entry
             if temp is not None:
-                res.append(temp)
-            return nullcontext(res)
+                # Encounter the inaccessible child first in the new DFS.
+                res.insert(0, temp)
+            return MockScandir(res)
 
         with patch("src.Traversal.DFSTraversal.os.scandir",
                    side_effect=simulated_scandir):
@@ -293,7 +313,7 @@ class TestDFSTraversal(unittest.TestCase):
         def simulated_scandir(path):
             with ori_scandir(path) as entries:
                 res = sorted(entries, key=lambda entry: entry.name)
-            return nullcontext(res)
+            return MockScandir(res)
 
         def simulated_identity(path):
             if path == restricted:
@@ -325,7 +345,7 @@ class TestDFSTraversal(unittest.TestCase):
         def simulated_scandir(path):
             with ori_scandir(path) as entries:
                 res = sorted(entries, key=lambda entry: entry.name)
-            return nullcontext(res)
+            return MockScandir(res)
 
         def simulated_resolve(path, *args, **kwargs):
             if path == directory_path:
@@ -380,6 +400,235 @@ class TestDFSTraversal(unittest.TestCase):
         finally:
             # Remove the junction before TemporaryDirectory cleanup.
             os.rmdir(junction)
+
+    def test_iterator_backtracking(self):
+        directory_a = self.root_path / "A"
+        directory_b = self.root_path / "B"
+        directory_c = self.root_path / "C"
+
+        directory_a.mkdir()
+        directory_b.mkdir()
+        directory_c.mkdir()
+
+        nested = directory_a / "A1"
+        nested.mkdir()
+
+        file1 = nested / "hello.txt"
+        file2 = directory_a / "notes.txt"
+        file3 = directory_b / "report.txt"
+        file4 = self.root_path / "root.txt"
+
+        expected = {file1, file2, file3, file4}
+
+        for file in expected:
+            file.write_text("Test content")
+
+        result = self.traversal.traverse(self.root_path)
+
+        discovered = {
+            path
+            for paths in result.values()
+            for path in paths
+        }
+
+        self.assertEqual(
+            discovered,
+            {path.resolve() for path in expected}
+        )
+
+    def test_iterator_enumeration_error(self):
+        restricted = self.root_path / "Restricted"
+        restricted.mkdir()
+
+        valid_file = self.root_path / "valid.txt"
+        valid_file.write_text("Accessible file")
+
+        real_scandir = os.scandir
+
+        def failing_iterator():
+            raise PermissionError("Enumeration failed")
+            yield  # Makes this function a generator
+
+        failed_iterator = MockScandir(failing_iterator())
+
+        def mock_scandir(path):
+            if Path(path).resolve() == restricted.resolve():
+                return failed_iterator
+
+            with real_scandir(path) as entries:
+                return MockScandir(
+                    sorted(entries, key=lambda entry: entry.name)
+                )
+
+        with patch("src.Traversal.DFSTraversal.os.scandir",
+                   side_effect=mock_scandir):
+            with self.assertLogs(level="WARNING") as cm:
+                result = self.traversal.traverse(self.root_path)
+
+        discovered = {
+            path
+            for paths in result.values()
+            for path in paths
+        }
+
+        self.assertEqual(discovered, {valid_file.resolve()})
+        self.assertTrue(failed_iterator.closed)
+        self.assertIn(str(restricted.resolve()), cm.output[0])
+        self.assertIn("Enumeration failed", cm.output[0])
+
+    def test_iterators_closed_after_traversal(self):
+        directory = self.root_path / "A"
+        directory.mkdir()
+
+        nested = directory / "A1"
+        nested.mkdir()
+
+        file = nested / "hello.txt"
+        file.write_text("Test content")
+
+        real_scandir = os.scandir
+        opened_iterators = []
+
+        def mock_scandir(path):
+            with real_scandir(path) as entries:
+                iterator = MockScandir(list(entries))
+
+            opened_iterators.append(iterator)
+            return iterator
+
+        with patch("src.Traversal.DFSTraversal.os.scandir",
+                   side_effect=mock_scandir):
+            result = self.traversal.traverse(self.root_path)
+
+        self.assertEqual(len(opened_iterators), 3)
+
+        for iterator in opened_iterators:
+            self.assertTrue(iterator.closed)
+
+    def test_iterator_cleanup_unexpected_exception(self):
+        child = self.root_path / "A"
+        child.mkdir()
+
+        real_scandir = os.scandir
+
+        with real_scandir(self.root_path) as entries:
+            root_iterator = MockScandir(list(entries))
+
+        faulty_entry = Mock()
+        faulty_entry.is_dir.side_effect = ValueError(
+            "Unexpected failure"
+        )
+
+        child_iterator = MockScandir([faulty_entry])
+
+        def mock_scandir(path):
+            if Path(path).resolve() == self.root_path.resolve():
+                return root_iterator
+
+            if Path(path).resolve() == child.resolve():
+                return child_iterator
+
+            raise AssertionError("Unexpected directory")
+
+        with patch("src.Traversal.DFSTraversal.os.scandir",
+                   side_effect=mock_scandir):
+            with self.assertRaisesRegex(
+                    ValueError, "Unexpected failure"
+            ):
+                self.traversal.traverse(self.root_path)
+
+        self.assertTrue(root_iterator.closed)
+        self.assertTrue(child_iterator.closed)
+
+    def test_root_iterator_opening_error(self):
+        with patch("src.Traversal.DFSTraversal.os.scandir",
+                   side_effect=PermissionError("Root access denied")):
+            with self.assertLogs(level="WARNING") as cm:
+                result = self.traversal.traverse(self.root_path)
+
+        self.assertEqual(result, {})
+        self.assertIn(str(self.root_path), cm.output[0])
+        self.assertIn("Root access denied", cm.output[0])
+
+
+
+
+
+
+
+
+    def test_peak_empty_directory(self):
+        self.traversal.traverse(self.root_path)
+
+        self.assertEqual(self.traversal.peak_size_stack, 1)
+
+
+    def test_peak_files_only(self):
+        for i in range(100):
+            file_path = self.root_path / f"notes_{i}.txt"
+            file_path.touch()
+
+        self.traversal.traverse(self.root_path)
+
+        self.assertEqual(self.traversal.peak_size_stack, 1)
+
+
+    def test_peak_wide_directory(self):
+        for i in range(100):
+            directory_path = self.root_path / f"directory_{i}"
+            directory_path.mkdir()
+
+        self.traversal.traverse(self.root_path)
+
+        self.assertEqual(self.traversal.peak_size_stack, 2)
+
+
+    def test_peak_deep_directory(self):
+        directory_path = self.root_path
+
+        for i in range(30):
+            directory_path = directory_path / "d"
+            directory_path.mkdir()
+
+        self.traversal.traverse(self.root_path)
+
+        self.assertEqual(self.traversal.peak_size_stack, 31)
+
+
+    def test_peak_reset(self):
+        directory_path = self.root_path
+
+        for i in range(30):
+            directory_path = directory_path / "d"
+            directory_path.mkdir()
+
+        self.traversal.traverse(self.root_path)
+
+        self.assertEqual(self.traversal.peak_size_stack, 31)
+
+        # Reuse the same instance to traverse the empty leaf directory.
+        self.traversal.traverse(directory_path)
+
+        self.assertEqual(self.traversal.peak_size_stack, 1)
+
+
+    def test_peak_root_failure(self):
+        directory_path = self.root_path / "Project"
+        directory_path.mkdir()
+
+        self.traversal.traverse(self.root_path)
+
+        self.assertEqual(self.traversal.peak_size_stack, 2)
+
+        with patch(
+                "src.Traversal.DFSTraversal.os.scandir",
+                side_effect=PermissionError("Access Denied")
+        ):
+            with self.assertLogs(level="WARNING"):
+                result = self.traversal.traverse(self.root_path)
+
+        self.assertEqual(result, {})
+        self.assertEqual(self.traversal.peak_size_stack, 0)
 
 
 if __name__ == "__main__":
